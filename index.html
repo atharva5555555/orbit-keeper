@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orbit Keeper</title>
+<meta name="claude:search" content="Orbit Keeper is a fast arcade game in the browser. You steer a satellite around a glowing star, switching between three orbit lanes to collect energy orbs and dodge drifting rocks. It has combos, rising difficulty, lives and a best score. Similar to a minimalist space survival or orbit dodger game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#070a1a;--fg:#e8ecff;--accent:#5ef2c8;--warn:#ff6b8b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,D,cx,cy,dpr;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);cx=W/2;cy=H/2;D=Math.min(W,H)}
+addEventListener('resize',resize);resize();
+const TAU=Math.PI*2,LANES=3;
+const R=i=>D*(0.17+0.11*i);
+let best=0;try{best=+localStorage.getItem('ok_best')||0}catch(e){}
+const stars=Array.from({length:90},()=>({x:Math.random(),y:Math.random(),s:Math.random()*1.5+.3,t:Math.random()*TAU}));
+let state='menu',S;
+function reset(){S={ang:-Math.PI/2,lane:1,laneCur:1,score:0,lives:3,combo:1,streak:0,t:0,orbs:[],rocks:[],parts:[],pop:[],spawnR:1.5,spawnO:0.5,inv:0,shake:0}}
+reset();
+function polar(a,l){const r=R(l);return{x:cx+Math.cos(a)*r,y:cy+Math.sin(a)*r}}
+function angDiff(a,b){let d=(a-b)%TAU;if(d>Math.PI)d-=TAU;if(d<-Math.PI)d+=TAU;return Math.abs(d)}
+function move(d){if(state==='menu'||state==='over'){return}S.lane=Math.max(0,Math.min(LANES-1,S.lane+d))}
+function start(){reset();state='play'}
+addEventListener('keydown',e=>{
+ if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();
+ if(state!=='play'){if(e.key===' '||e.key==='Enter'){if(state==='menu'||S.t>0.6||true)start()}return}
+ if(e.key==='ArrowUp'||e.key==='w'||e.key==='ArrowLeft')move(-1);
+ if(e.key==='ArrowDown'||e.key==='s'||e.key==='ArrowRight')move(1);
+ if(e.key===' ')S.lane=(S.lane+1)%LANES;
+});
+cv.addEventListener('pointerdown',e=>{
+ if(state!=='play'){start();return}
+ // tap above/below the ship's current lane position side: top half = outward, bottom half = inward
+ move(e.clientY<H/2?1:-1);
+ if(e.clientX<W/2&&false)move(0);
+});
+function burst(x,y,col,n){for(let i=0;i<n;i++){const a=Math.random()*TAU,s=40+Math.random()*140;S.parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.6+Math.random()*.4,col})}}
+function update(dt){
+ S.t+=dt;const lvl=1+S.t/25;
+ const sp=1.3+0.12*S.t**0.7;
+ S.ang=(S.ang+sp*dt)%TAU;
+ S.laneCur+=(S.lane-S.laneCur)*Math.min(1,dt*12);
+ S.inv=Math.max(0,S.inv-dt);S.shake=Math.max(0,S.shake-dt*3);
+ S.spawnR-=dt;S.spawnO-=dt;
+ if(S.spawnR<=0&&S.rocks.length<4+lvl){
+  S.spawnR=Math.max(.55,1.9-S.t/45);
+  let a;do{a=Math.random()*TAU}while(angDiff(a,S.ang)<1.2);
+  const dir=Math.random()<.65?-1:1;
+  S.rocks.push({lane:Math.floor(Math.random()*LANES),ang:a,sp:dir*(.5+Math.random()*.9+lvl*.08),r:D*(.016+Math.random()*.012),rot:Math.random()*TAU,life:14});
+ }
+ if(S.spawnO<=0&&S.orbs.length<5){
+  S.spawnO=.9;
+  const a=S.ang+1+Math.random()*4.2;
+  S.orbs.push({lane:Math.floor(Math.random()*LANES),ang:a%TAU,t:0,life:7});
+ }
+ const p=polar(S.ang,S.laneCur);
+ for(const r of S.rocks){r.ang=(r.ang+r.sp*dt+TAU)%TAU;r.rot+=dt*2;r.life-=dt}
+ S.rocks=S.rocks.filter(r=>r.life>0);
+ for(const o of S.orbs){o.t+=dt;o.life-=dt}
+ S.orbs=S.orbs.filter(o=>{
+  const q=polar(o.ang,o.lane);
+  if(Math.hypot(q.x-p.x,q.y-p.y)<D*.035){
+   S.streak++;S.combo=Math.min(8,1+Math.floor(S.streak/3));
+   const pts=10*S.combo;S.score+=pts;
+   S.pop.push({x:q.x,y:q.y,txt:'+'+pts,life:.8});burst(q.x,q.y,'#5ef2c8',14);return false}
+  return o.life>0});
+ if(S.inv<=0){
+  for(const r of S.rocks){
+   const q=polar(r.ang,r.lane);
+   if(Math.hypot(q.x-p.x,q.y-p.y)<r.r+D*.014){
+    S.lives--;S.streak=0;S.combo=1;S.inv=1.6;S.shake=1;burst(p.x,p.y,'#ff6b8b',30);
+    if(S.lives<=0){state='over';if(S.score>best){best=S.score;try{localStorage.setItem('ok_best',best)}catch(e){}}}
+    break}
+  }
+ }
+ for(const q of S.parts){q.x+=q.vx*dt;q.y+=q.vy*dt;q.life-=dt}
+ S.parts=S.parts.filter(q=>q.life>0);
+ for(const q of S.pop){q.y-=30*dt;q.life-=dt}
+ S.pop=S.pop.filter(q=>q.life>0);
+}
+function txt(s,x,y,size,col,al='center',w=700){ctx.fillStyle=col;ctx.font=`${w} ${size}px system-ui,sans-serif`;ctx.textAlign=al;ctx.fillText(s,x,y)}
+function draw(now){
+ ctx.save();
+ if(S.shake>0)ctx.translate((Math.random()-.5)*10*S.shake,(Math.random()-.5)*10*S.shake);
+ ctx.fillStyle='#070a1a';ctx.fillRect(-20,-20,W+40,H+40);
+ for(const s of stars){ctx.globalAlpha=.4+.4*Math.sin(now/700+s.t);ctx.fillStyle='#cfd8ff';ctx.fillRect(s.x*W,s.y*H,s.s,s.s)}
+ ctx.globalAlpha=1;
+ // star
+ const g=ctx.createRadialGradient(cx,cy,2,cx,cy,D*.12);
+ g.addColorStop(0,'#fff6c8');g.addColorStop(.35,'#ffb347');g.addColorStop(1,'rgba(255,120,40,0)');
+ ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,D*.12*(1+.04*Math.sin(now/300)),0,TAU);ctx.fill();
+ // lanes
+ for(let i=0;i<LANES;i++){ctx.strokeStyle='rgba(150,170,255,.22)';ctx.lineWidth=1;ctx.setLineDash([4,8]);ctx.beginPath();ctx.arc(cx,cy,R(i),0,TAU);ctx.stroke()}
+ ctx.setLineDash([]);
+ // orbs
+ for(const o of S.orbs){const q=polar(o.ang,o.lane);const pulse=1+.2*Math.sin(o.t*8);const a=o.life<2?(Math.sin(o.t*20)>0?1:.3):1;
+  ctx.globalAlpha=a;ctx.shadowColor='#5ef2c8';ctx.shadowBlur=14;ctx.fillStyle='#5ef2c8';ctx.beginPath();ctx.arc(q.x,q.y,D*.013*pulse,0,TAU);ctx.fill();ctx.shadowBlur=0;ctx.globalAlpha=1}
+ // rocks
+ for(const r of S.rocks){const q=polar(r.ang,r.lane);ctx.save();ctx.translate(q.x,q.y);ctx.rotate(r.rot);
+  ctx.fillStyle='#8a5a7a';ctx.strokeStyle='#ff6b8b';ctx.lineWidth=2;ctx.beginPath();
+  for(let k=0;k<7;k++){const a=k/7*TAU,rr=r.r*(k%2?.8:1.1);ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr)}
+  ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}
+ // player
+ if(state!=='over'){
+  const p=polar(S.ang,S.laneCur);
+  if(S.inv<=0||Math.floor(now/80)%2){
+   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(S.ang+Math.PI);
+   ctx.shadowColor='#7aa2ff';ctx.shadowBlur=16;ctx.fillStyle='#e8ecff';
+   const s=D*.022;ctx.beginPath();ctx.moveTo(-s,0);ctx.lineTo(s*.8,-s*.7);ctx.lineTo(s*.4,0);ctx.lineTo(s*.8,s*.7);ctx.closePath();ctx.fill();ctx.restore();
+   // trail
+   for(let k=1;k<=6;k++){const t=polar(S.ang-k*.06,S.laneCur);ctx.globalAlpha=.35-k*.05;ctx.fillStyle='#7aa2ff';ctx.beginPath();ctx.arc(t.x,t.y,D*.008*(1-k/8),0,TAU);ctx.fill()}
+   ctx.globalAlpha=1;ctx.shadowBlur=0}
+ }
+ for(const q of S.parts){ctx.globalAlpha=Math.max(0,q.life);ctx.fillStyle=q.col;ctx.fillRect(q.x,q.y,3,3)}
+ ctx.globalAlpha=1;
+ for(const q of S.pop){ctx.globalAlpha=Math.max(0,q.life);txt(q.txt,q.x,q.y,D*.03,'#5ef2c8')}
+ ctx.globalAlpha=1;
+ ctx.restore();
+ // HUD
+ const f=Math.max(14,D*.035);
+ txt('SCORE '+S.score,16,f+8,f,'#e8ecff','left');
+ txt('BEST '+best,16,f*2+14,f*.7,'#9aa6d8','left',500);
+ txt('♥'.repeat(Math.max(0,S.lives)),W-16,f+8,f,'#ff6b8b','right');
+ if(S.combo>1)txt('x'+S.combo+' COMBO',W-16,f*2+14,f*.8,'#5ef2c8','right');
+ if(state==='menu'){
+  ctx.fillStyle='rgba(7,10,26,.72)';ctx.fillRect(0,0,W,H);
+  txt('ORBIT KEEPER',cx,cy-D*.12,D*.08,'#e8ecff');
+  txt('Collect energy. Dodge the rocks.',cx,cy-D*.06,D*.032,'#9aa6d8','center',500);
+  txt('↑ / ↓ or W / S or tap top / bottom: change lane',cx,cy+D*.02,D*.026,'#e8ecff','center',500);
+  txt('Space: cycle lanes · Chain orbs for combos',cx,cy+D*.065,D*.026,'#9aa6d8','center',500);
+  txt('Tap or press Space to start',cx,cy+D*.15,D*.04,'#5ef2c8');
+ }
+ if(state==='over'){
+  ctx.fillStyle='rgba(7,10,26,.75)';ctx.fillRect(0,0,W,H);
+  txt('SIGNAL LOST',cx,cy-D*.08,D*.08,'#ff6b8b');
+  txt('Score '+S.score+(S.score>=best&&S.score>0?'  · New best!':'  · Best '+best),cx,cy,D*.045,'#e8ecff');
+  txt('Tap or press Space to retry',cx,cy+D*.1,D*.04,'#5ef2c8');
+ }
+}
+let last=performance.now();
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state==='play')update(dt);draw(now);requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
